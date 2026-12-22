@@ -1,0 +1,73 @@
+From: ZWRT Local Patch
+Subject: [PATCH] mt7915/zx279133: enable 0-CPU WOE + NPU hardware offload for routed 3-addr STA WAN
+
+--- a/package/kernel/mt76/patches/200-zte-mt7915-woe-0cpu-offload.patch
++++ b/package/kernel/mt76/patches/200-zte-mt7915-woe-0cpu-offload.patch
+@@ -1153,7 +1153,7 @@
+  }
+  
+  
+-@@ -1829,6 +1925,35 @@ mt7915_net_fill_forward_path(struct ieee80211_hw *hw,
++@@ -1829,6 +1925,37 @@ mt7915_net_fill_forward_path(struct ieee80211_hw *hw,
+  
+  	return 0;
+  }
+@@ -1175,7 +1175,9 @@
+ +		     vif->type != NL80211_IFTYPE_AP_VLAN &&
+ +		     !(vif->type == NL80211_IFTYPE_STATION &&
+ +		       (test_bit(MT_WCID_FLAG_4ADDR, &msta->wcid.flags) ||
+-+			(wdev && wdev->use_4addr)))))
+++			(wdev && (wdev->use_4addr ||
+++				  (wdev->netdev &&
+++				   !netif_is_bridge_port(wdev->netdev))))))))
+ +		return -EOPNOTSUPP;
+ +	if (msta->wcid.idx > MT7915_WTBL_STA)
+ +		return -EIO;
+@@ -1324,7 +1326,7 @@
+ index 0000000..128ea1c
+ --- /dev/null
+ +++ b/mt7915/zte_woe.c
+-@@ -0,0 +1,2344 @@
++@@ -0,0 +1,2346 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * ZTE ZX279132 / ZX279133 0-CPU Hardware WOE Adapter for mt76 / mt7915e (MT7916)
+@@ -3365,12 +3367,14 @@
+ +{
+ +	if (!vif || !wdev)
+ +		return false;
+-+	/* Exclude 802.11s MESH_POINT (6-addr Mesh Header) and 3-addr STA;
+-+	 * allow AP, 4-addr WDS AP_VLAN, and 4-addr WDS STA backhaul.
+++	/* Exclude 802.11s MESH_POINT (6-addr Mesh Header) and bridged 3-addr STA;
+++	 * allow AP, 4-addr WDS AP_VLAN, 4-addr WDS STA, and routed 3-addr STA WAN.
+ +	 */
+ +	return vif->type == NL80211_IFTYPE_AP ||
+ +	       vif->type == NL80211_IFTYPE_AP_VLAN ||
+-+	       (vif->type == NL80211_IFTYPE_STATION && wdev->use_4addr);
+++	       (vif->type == NL80211_IFTYPE_STATION &&
+++		(wdev->use_4addr ||
+++		 (wdev->netdev && !netif_is_bridge_port(wdev->netdev))));
+ +}
+ +
+ +static struct net_device *mt7915_woe_vif_ndev(struct ieee80211_vif *vif)
+--- a/target/linux/zte/patches-7.3/428-net-zx279133-wifi-woe-offload.patch
++++ b/target/linux/zte/patches-7.3/428-net-zx279133-wifi-woe-offload.patch
+@@ -932,7 +932,7 @@
+ +#endif /* _ZX279133_WIFI_H */
+ --- /dev/null
+ +++ b/drivers/net/ethernet/zte/zx279133-wifi.c
+-@@ -0,0 +1,3167 @@
++@@ -0,0 +1,3166 @@
+ +// SPDX-License-Identifier: GPL-2.0-only
+ +/*
+ + * ZTE ZX279133 / ZX279132 unified WLAN vport & WLTBL hardware offload manager
+@@ -1215,8 +1215,7 @@
+ +	 */
+ +	rcu_read_lock();
+ +	if (zx279133_dev_has_pppoe_upper_rcu(dev) ||
+-+	    (zx279133_wifi_dev_is_sta(dev) &&
+-+	     zx279133_dev_terminates_l3_rcu(dev)))
+++	    zx279133_wifi_dev_is_sta(dev))
+ +		wan = true;
+ +	rcu_read_unlock();
+ +	return wan;
